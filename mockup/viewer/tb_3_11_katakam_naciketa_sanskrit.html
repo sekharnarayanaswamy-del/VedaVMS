@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="generator" content="VedaVMS Reader Generator">
-    <meta name="generated-at" content="11-12-2026 11:49:15">
+    <meta name="generated-at" content="11-12-2026 12:08:47">
     <title>तैत्तिरीय ब्राह्मणे काठके द्वितीयः प्रश्नः (नाचिकेतचयनम्) - Sanskrit Vedic Text</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -2388,7 +2388,7 @@
             <div class="main-title">
                 <h1>तैत्तिरीय ब्राह्मणे काठके द्वितीयः प्रश्नः (नाचिकेतचयनम्)</h1>
                 <div class="sub-heading subheading">कृष्ण यजुर्वेदीय तैत्तिरीय ब्राह्मणम् (TB 3.11)</div>
-                <div class="generation-timestamp">Generated: 11-12-2026 11:49:15</div>
+                <div class="generation-timestamp">Generated: 11-12-2026 12:08:47</div>
             </div>
             <div class="deity-portrait-wrapper">
                 <img src="../assets/images/devatas/shiva_kerala_mural.webp" alt="Lord Shiva" class="deity-portrait-img" loading="lazy">
@@ -2718,7 +2718,7 @@
                 </div>
             </section>
             <footer class="reader-footer">
-                <div class="footer-meta">Generated: 11-12-2026 11:49:15 • VedaVMS Vedic Reader</div>
+                <div class="footer-meta">Generated: 11-12-2026 12:08:47 • VedaVMS Vedic Reader</div>
             </footer>
         </main>
     </div>
@@ -3273,7 +3273,7 @@
                     const dist = Math.hypot(dx, dy * 3.0);
                     if (dist < bestDist) {
                         bestDist = dist;
-                        best = { index: i, el: padas[i], rect: r, dx: dx, dy: dy, dist: dist };
+                        best = { index: i, rectIndex: j, el: padas[i], rect: r, dx: dx, dy: dy, dist: dist };
                     }
                 }
             }
@@ -3322,6 +3322,7 @@
                     if (bestPada) {
                         const pRect = bestPada.rect;
                         note.padaIndex = bestPada.index;
+                        note.padaRectIndex = bestPada.rectIndex || 0;
                         note.padaOffsetY = Math.round(boxTopDoc - (window.scrollY + pRect.top));
                         if (bestPada.dx <= 45) {
                             note.anchorMode = 'pada';
@@ -3342,29 +3343,128 @@
             }
         }
 
+        function normalizeSnippetText(str) {
+            return String(str || '')
+                .replace(/^Attached:\s*/i, '')
+                .replace(/📌\+/g, '')
+                .replace(/\.\.\.$/, '')
+                .replace(/[\u0951\u0952\u1CD0-\u1CFF\u200C\u200D]/g, '')
+                .replace(/\s+/g, ' ')
+                .trim();
+        }
+
+        function findElementBySnippet(rootEl, snippet) {
+            const clean = normalizeSnippetText(snippet);
+            if (clean.length < 6) return null;
+            const prefix = clean.substring(0, Math.min(28, clean.length));
+            const scope = rootEl || document;
+            const verses = scope.querySelectorAll('.verse-p');
+            for (let i = 0; i < verses.length; i++) {
+                const vText = normalizeSnippetText(verses[i].textContent);
+                if (vText.includes(prefix)) {
+                    const padas = verses[i].querySelectorAll('.chant-pada');
+                    let matchedPada = null;
+                    for (let j = 0; j < padas.length; j++) {
+                        const pText = normalizeSnippetText(padas[j].textContent);
+                        if (pText && prefix.length >= 4 && (pText.includes(prefix.substring(0, Math.min(14, prefix.length))) || prefix.includes(pText.substring(0, Math.min(12, pText.length))))) {
+                            matchedPada = padas[j];
+                            break;
+                        }
+                    }
+                    return { verseEl: verses[i], padaEl: matchedPada };
+                }
+            }
+            return null;
+        }
+
+        function migrateLegacyNote(note) {
+            const fontsReady = !document.fonts || document.fonts.status === 'loaded';
+            let targetEl = note.targetId ? document.getElementById(note.targetId) : null;
+
+            // If legacy note pointed to a whole .anuvaka-block or had no targetId, try recovering the exact verse & pada
+            if (!targetEl || targetEl.classList.contains('anuvaka-block')) {
+                const match = note.targetSnippet ? findElementBySnippet(targetEl, note.targetSnippet) : null;
+                if (match && match.verseEl && match.verseEl.id) {
+                    note.targetId = match.verseEl.id;
+                    targetEl = match.verseEl;
+                    if (match.padaEl) {
+                        const padas = targetEl.querySelectorAll('.chant-pada');
+                        const padaIdx = Array.prototype.indexOf.call(padas, match.padaEl);
+                        if (padaIdx >= 0) {
+                            note.anchorMode = 'pada';
+                            note.padaIndex = padaIdx;
+                            note.padaRelX = 0;
+                            note.padaOffsetY = -4;
+                            return fontsReady;
+                        }
+                    }
+                }
+            }
+
+            if (targetEl) {
+                const tRect = targetEl.getBoundingClientRect();
+                const tLeft = window.scrollX + tRect.left;
+                const tTop = window.scrollY + tRect.top;
+
+                if (typeof note.posY === 'number' && typeof note.posX === 'number') {
+                    // Check if a .verse-p directly contains posY inside targetEl (.anuvaka-block)
+                    if (targetEl.classList.contains('anuvaka-block') && (note.posY - tTop) > 70) {
+                        const nearest = findNearestTextTarget(note.posX + 18, note.posY + 14);
+                        if (nearest && targetEl.contains(nearest) && nearest.classList.contains('verse-p') && nearest.id) {
+                            note.targetId = nearest.id;
+                            targetEl = nearest;
+                        }
+                    }
+
+                    const curRect = targetEl.getBoundingClientRect();
+                    const curLeft = window.scrollX + curRect.left;
+                    const curTop = window.scrollY + curRect.top;
+                    if (Math.abs(note.posY - curTop) <= Math.max(140, curRect.height + 60) &&
+                        note.posX >= curLeft - 40 && note.posX <= curLeft + curRect.width + 60) {
+                        captureNoteAnchor(note, note.posX, note.posY, null, true);
+                        return fontsReady;
+                    }
+                }
+
+                note.anchorMode = 'target';
+                note.padaIndex = -1;
+                note.targetRelX = 0.25;
+                note.targetOffsetY = 0;
+                return fontsReady;
+            }
+
+            // Unanchored general note: map to nearest visible text target by legacy coordinates if available
+            if (typeof note.posY === 'number' && typeof note.posX === 'number') {
+                const nearest = findNearestTextTarget(note.posX + 18, note.posY + 14);
+                if (nearest && nearest.id) {
+                    note.targetId = nearest.id;
+                    captureNoteAnchor(note, note.posX, note.posY, null, true);
+                    return fontsReady;
+                }
+            }
+            const viewportW = document.documentElement.clientWidth || window.innerWidth || 1024;
+            note.anchorMode = 'page';
+            note.padaIndex = -1;
+            note.pageRelX = Number(((note.posX || viewportW * 0.35) / Math.max(1, viewportW)).toFixed(4));
+            return fontsReady;
+        }
+
         function resolveNotePosition(note, isOpen, measuredWidth) {
             const elWidth = measuredWidth || (isOpen ? 235 : 160);
             const viewportW = document.documentElement.clientWidth || window.innerWidth || 1024;
             const maxLeft = Math.max(10, viewportW - elWidth - 10);
+
+            // Seamless migration for legacy notes (only persisted once web fonts finish loading)
+            if (!note.anchorMode) {
+                const shouldPersist = migrateLegacyNote(note);
+                note._migratedPendingSave = shouldPersist;
+            }
 
             const targetEl = note.targetId ? document.getElementById(note.targetId) : null;
             if (targetEl) {
                 const tRect = targetEl.getBoundingClientRect();
                 const tLeft = window.scrollX + tRect.left;
                 const tTop = window.scrollY + tRect.top;
-
-                // Seamless migration for legacy notes saved only with raw pixel posX/posY
-                if (!note.anchorMode) {
-                    if (typeof note.posY === 'number' && Math.abs(note.posY - tTop) <= Math.max(140, tRect.height + 60) &&
-                        typeof note.posX === 'number' && note.posX >= tLeft - 40 && note.posX <= tLeft + tRect.width + 60) {
-                        captureNoteAnchor(note, note.posX, note.posY, null, true);
-                    } else {
-                        note.anchorMode = 'target';
-                        note.padaIndex = -1;
-                        note.targetRelX = 0.25;
-                        note.targetOffsetY = 0;
-                    }
-                }
 
                 let x = null;
                 let y = null;
@@ -3375,7 +3475,9 @@
                     const padas = targetEl.querySelectorAll('.chant-pada');
                     const padaEl = padas[note.padaIndex];
                     if (padaEl) {
-                        const pRect = (padaEl.getClientRects && padaEl.getClientRects()[0]) || padaEl.getBoundingClientRect();
+                        const rects = padaEl.getClientRects ? padaEl.getClientRects() : null;
+                        const rectIdx = (typeof note.padaRectIndex === 'number' && rects && rects[note.padaRectIndex]) ? note.padaRectIndex : 0;
+                        const pRect = (rects && rects[rectIdx]) || padaEl.getBoundingClientRect();
                         const pLeft = window.scrollX + pRect.left;
                         const pTop = window.scrollY + pRect.top;
                         y = pTop + (typeof note.padaOffsetY === 'number' ? note.padaOffsetY : 0);
@@ -3427,13 +3529,15 @@
         function repositionAllNotes() {
             if (typeof isDragActive !== 'undefined' && isDragActive) return;
             const data = loadNotes();
+            const rawStored = loadNotes();
             let migrated = false;
             Object.values(data).forEach(note => {
-                const hadAnchor = !!note.anchorMode;
+                const hadPersistedAnchor = !!(rawStored[note.id] && rawStored[note.id].anchorMode);
                 const el = document.getElementById(note.isOpen ? ('postit-entity-' + note.id) : ('postit-tab-' + note.id));
                 const measuredW = el ? el.offsetWidth : undefined;
                 const pos = resolveNotePosition(note, !!note.isOpen, measuredW);
-                if (!hadAnchor && note.anchorMode) migrated = true;
+                if (!hadPersistedAnchor && note._migratedPendingSave) migrated = true;
+                delete note._migratedPendingSave;
                 if (el) {
                     el.style.left = pos.x + 'px';
                     el.style.top = pos.y + 'px';
@@ -4041,9 +4145,9 @@
             let overlayHtml = '';
             let migrated = false;
             notesList.forEach(note => {
-                const hadAnchor = !!note.anchorMode;
                 const pos = resolveNotePosition(note, !!note.isOpen);
-                if (!hadAnchor && note.anchorMode) migrated = true;
+                if (note._migratedPendingSave) migrated = true;
+                delete note._migratedPendingSave;
                 const color = note.color || 'yellow';
                 const previewText = note.text ? note.text : '(Empty note)';
                 const leftStyle = `left: ${pos.x}px;`;
