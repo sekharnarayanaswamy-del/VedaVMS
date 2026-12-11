@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="generator" content="VedaVMS Reader Generator">
-    <meta name="generated-at" content="22-11-2026 12:01:45">
+    <meta name="generated-at" content="11-12-2026 11:48:43">
     <title>Shanti Japam - Sanskrit Vedic Text</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -2684,7 +2684,7 @@
             <div class="main-title">
                 <h1>Shanti Japam</h1>
                 <div class="sub-heading subheading">कृष्ण यजुर्वेदीय आरण्यकम्</div>
-                <div class="generation-timestamp">Generated: 22-11-2026 12:01:45</div>
+                <div class="generation-timestamp">Generated: 11-12-2026 11:48:43</div>
             </div>
             <div class="deity-portrait-wrapper">
                 <img src="../assets/images/devatas/lord_vishnu.webp" alt="Lord Maha Vishnu" class="deity-portrait-img" loading="lazy">
@@ -5766,7 +5766,7 @@
                 </div>
             </section>
             <footer class="reader-footer">
-                <div class="footer-meta">Generated: 22-11-2026 12:01:45 • VedaVMS Vedic Reader</div>
+                <div class="footer-meta">Generated: 11-12-2026 11:48:43 • VedaVMS Vedic Reader</div>
             </footer>
         </main>
     </div>
@@ -5791,6 +5791,7 @@
             document.documentElement.style.setProperty('--font-size', currentSize + 'rem');
             updateFontSizeDisplay();
             localStorage.setItem('reader-font-size', currentSize);
+            if (typeof scheduleRepositionNotes === 'function') scheduleRepositionNotes();
         }
 
         function adjustFont(delta) {
@@ -5813,6 +5814,7 @@
             const btn = document.getElementById('font-toggle-btn');
             if (btn) btn.innerText = 'Font: ' + chosen.label;
             localStorage.setItem('reader-font-idx', currentFontIndex);
+            if (typeof scheduleRepositionNotes === 'function') scheduleRepositionNotes();
         }
         function toggleFont() {
             setFont(currentFontIndex + 1);
@@ -5862,6 +5864,10 @@
                 const collapsed = layout.classList.contains('sidebar-collapsed');
                 sessionStorage.setItem('sidebar-collapsed', collapsed);
                 if (btn) btn.textContent = collapsed ? '☰' : '☰ सूची';
+            }
+            if (typeof scheduleRepositionNotes === 'function') {
+                scheduleRepositionNotes();
+                setTimeout(scheduleRepositionNotes, 220);
             }
         }
 
@@ -6245,26 +6251,246 @@
         function findNearestTextTarget(docX, docY) {
             const vpX = docX - window.scrollX;
             const vpY = docY - window.scrollY;
-            if (vpX >= 0 && vpX <= window.innerWidth && vpY >= 0 && vpY <= window.innerHeight) {
-                const elAtPoint = document.elementFromPoint(vpX, vpY);
-                if (elAtPoint) {
-                    const vp = elAtPoint.closest('.verse-p, .anuvaka-block');
-                    if (vp && vp.id) return vp;
+
+            // Check if point is directly inside an anuvaka header bar
+            const headers = document.querySelectorAll('.anuvaka-header');
+            for (let i = 0; i < headers.length; i++) {
+                const hRect = headers[i].getBoundingClientRect();
+                if (vpY >= hRect.top - 4 && vpY <= hRect.bottom + 4 && vpX >= hRect.left - 20 && vpX <= hRect.right + 20) {
+                    const sec = headers[i].closest('.anuvaka-block');
+                    if (sec && sec.id) return sec;
                 }
             }
-            const targets = document.querySelectorAll('.verse-p, .anuvaka-block');
-            let bestEl = null;
-            let minDist = Infinity;
-            targets.forEach(el => {
-                const rect = el.getBoundingClientRect();
-                const midY = window.scrollY + rect.top + (rect.height / 2);
-                const dist = Math.abs(midY - docY);
-                if (dist < minDist) {
-                    minDist = dist;
-                    bestEl = el;
+
+            // Prefer individual mantra paragraphs (.verse-p) by bounding-box containment/distance
+            const verses = document.querySelectorAll('.verse-p');
+            let bestVerse = null;
+            let bestVerseScore = Infinity;
+            let bestVerseDy = Infinity;
+            verses.forEach(el => {
+                const r = el.getBoundingClientRect();
+                const dy = Math.max(0, r.top - vpY, vpY - r.bottom);
+                const dx = Math.max(0, r.left - vpX, vpX - r.right);
+                const score = dy * 1000 + dx;
+                if (score < bestVerseScore) {
+                    bestVerseScore = score;
+                    bestVerse = el;
+                    bestVerseDy = dy;
                 }
             });
-            return bestEl;
+            if (bestVerse && bestVerseDy <= 45 && bestVerse.id) {
+                return bestVerse;
+            }
+
+            // Fallback to enclosing .anuvaka-block (e.g. korvai or prose tables)
+            const blocks = document.querySelectorAll('.anuvaka-block');
+            let bestBlock = null;
+            let bestBlockDy = Infinity;
+            blocks.forEach(el => {
+                const r = el.getBoundingClientRect();
+                const dy = Math.max(0, r.top - vpY, vpY - r.bottom);
+                if (dy < bestBlockDy) {
+                    bestBlockDy = dy;
+                    bestBlock = el;
+                }
+            });
+            if (bestBlock && bestBlockDy <= 45 && bestBlock.id) {
+                return bestBlock;
+            }
+            return bestVerse || bestBlock;
+        }
+
+        function findNearestPada(targetEl, docX, docY) {
+            if (!targetEl || !targetEl.classList.contains('verse-p')) return null;
+            const padas = targetEl.querySelectorAll('.chant-pada');
+            if (!padas || padas.length === 0) return null;
+
+            const vpX = docX - window.scrollX;
+            const vpY = docY - window.scrollY;
+            let best = null;
+            let bestDist = Infinity;
+
+            for (let i = 0; i < padas.length; i++) {
+                const rects = padas[i].getClientRects();
+                const rectList = (rects && rects.length > 0) ? rects : [padas[i].getBoundingClientRect()];
+                for (let j = 0; j < rectList.length; j++) {
+                    const r = rectList[j];
+                    if (r.width === 0 && r.height === 0) continue;
+                    const dy = Math.max(0, r.top - vpY, vpY - r.bottom);
+                    const dx = Math.max(0, r.left - vpX, vpX - r.right);
+                    const dist = Math.hypot(dx, dy * 3.0);
+                    if (dist < bestDist) {
+                        bestDist = dist;
+                        best = { index: i, el: padas[i], rect: r, dx: dx, dy: dy, dist: dist };
+                    }
+                }
+            }
+            return best;
+        }
+
+        function captureNoteAnchor(note, boxLeftDoc, boxTopDoc, explicitPadaEl, pointAnchored) {
+            const viewportW = document.documentElement.clientWidth || window.innerWidth || 1024;
+            note.posX = Math.round(boxLeftDoc);
+            note.posY = Math.round(boxTopDoc);
+
+            const targetEl = note.targetId ? document.getElementById(note.targetId) : null;
+            if (!targetEl) {
+                note.anchorMode = 'page';
+                note.padaIndex = -1;
+                note.pageRelX = Number((boxLeftDoc / Math.max(1, viewportW)).toFixed(4));
+                return;
+            }
+
+            const tRect = targetEl.getBoundingClientRect();
+            const tLeft = window.scrollX + tRect.left;
+            const tTop = window.scrollY + tRect.top;
+
+            note.targetRelX = Number(((boxLeftDoc - tLeft) / Math.max(1, tRect.width)).toFixed(4));
+            note.targetOffsetY = Math.round(boxTopDoc - tTop);
+            note.targetRelY = Number(((boxTopDoc - tTop) / Math.max(1, tRect.height)).toFixed(4));
+
+            if (targetEl.classList.contains('verse-p')) {
+                const padas = targetEl.querySelectorAll('.chant-pada');
+                if (explicitPadaEl && targetEl.contains(explicitPadaEl)) {
+                    const padaIdx = Array.prototype.indexOf.call(padas, explicitPadaEl);
+                    if (padaIdx >= 0) {
+                        const pRect = (explicitPadaEl.getClientRects && explicitPadaEl.getClientRects()[0]) || explicitPadaEl.getBoundingClientRect();
+                        note.anchorMode = 'pada';
+                        note.padaIndex = padaIdx;
+                        note.padaRelX = Number(((boxLeftDoc - (window.scrollX + pRect.left)) / Math.max(1, pRect.width)).toFixed(4));
+                        note.padaOffsetY = Math.round(boxTopDoc - (window.scrollY + pRect.top));
+                        return;
+                    }
+                }
+
+                if (pointAnchored && padas.length > 0) {
+                    const probeX = boxLeftDoc + 18;
+                    const probeY = boxTopDoc + 14;
+                    const bestPada = findNearestPada(targetEl, probeX, probeY);
+                    if (bestPada) {
+                        const pRect = bestPada.rect;
+                        note.padaIndex = bestPada.index;
+                        note.padaOffsetY = Math.round(boxTopDoc - (window.scrollY + pRect.top));
+                        if (bestPada.dx <= 45) {
+                            note.anchorMode = 'pada';
+                            note.padaRelX = Number(((boxLeftDoc - (window.scrollX + pRect.left)) / Math.max(1, pRect.width)).toFixed(4));
+                        } else {
+                            note.anchorMode = 'target-line';
+                        }
+                        return;
+                    }
+                }
+            }
+
+            note.padaIndex = -1;
+            if (targetEl.classList.contains('anuvaka-block') && pointAnchored && (boxTopDoc - tTop) > 70) {
+                note.anchorMode = 'target-body';
+            } else {
+                note.anchorMode = 'target';
+            }
+        }
+
+        function resolveNotePosition(note, isOpen, measuredWidth) {
+            const elWidth = measuredWidth || (isOpen ? 235 : 160);
+            const viewportW = document.documentElement.clientWidth || window.innerWidth || 1024;
+            const maxLeft = Math.max(10, viewportW - elWidth - 10);
+
+            const targetEl = note.targetId ? document.getElementById(note.targetId) : null;
+            if (targetEl) {
+                const tRect = targetEl.getBoundingClientRect();
+                const tLeft = window.scrollX + tRect.left;
+                const tTop = window.scrollY + tRect.top;
+
+                // Seamless migration for legacy notes saved only with raw pixel posX/posY
+                if (!note.anchorMode) {
+                    if (typeof note.posY === 'number' && Math.abs(note.posY - tTop) <= Math.max(140, tRect.height + 60) &&
+                        typeof note.posX === 'number' && note.posX >= tLeft - 40 && note.posX <= tLeft + tRect.width + 60) {
+                        captureNoteAnchor(note, note.posX, note.posY, null, true);
+                    } else {
+                        note.anchorMode = 'target';
+                        note.padaIndex = -1;
+                        note.targetRelX = 0.25;
+                        note.targetOffsetY = 0;
+                    }
+                }
+
+                let x = null;
+                let y = null;
+
+                if ((note.anchorMode === 'pada' || note.anchorMode === 'target-line') &&
+                    typeof note.padaIndex === 'number' && note.padaIndex >= 0 &&
+                    targetEl.classList.contains('verse-p')) {
+                    const padas = targetEl.querySelectorAll('.chant-pada');
+                    const padaEl = padas[note.padaIndex];
+                    if (padaEl) {
+                        const pRect = (padaEl.getClientRects && padaEl.getClientRects()[0]) || padaEl.getBoundingClientRect();
+                        const pLeft = window.scrollX + pRect.left;
+                        const pTop = window.scrollY + pRect.top;
+                        y = pTop + (typeof note.padaOffsetY === 'number' ? note.padaOffsetY : 0);
+                        if (note.anchorMode === 'pada') {
+                            const pRelX = typeof note.padaRelX === 'number' ? note.padaRelX : 0;
+                            x = pLeft + pRelX * pRect.width;
+                        } else {
+                            const tRelX = typeof note.targetRelX === 'number' ? note.targetRelX : 0.25;
+                            x = tLeft + tRelX * tRect.width;
+                        }
+                    }
+                }
+
+                if (x === null || y === null) {
+                    const tRelX = typeof note.targetRelX === 'number' ? note.targetRelX : 0.25;
+                    x = tLeft + tRelX * tRect.width;
+                    if (note.anchorMode === 'target-body' && typeof note.targetRelY === 'number') {
+                        y = tTop + note.targetRelY * tRect.height;
+                    } else {
+                        y = tTop + (typeof note.targetOffsetY === 'number' ? note.targetOffsetY : 0);
+                    }
+                }
+
+                return {
+                    x: Math.max(10, Math.min(maxLeft, Math.round(x))),
+                    y: Math.max(50, Math.round(y))
+                };
+            }
+
+            let x = typeof note.pageRelX === 'number'
+                ? Math.round(note.pageRelX * viewportW)
+                : (note.posX || Math.round(viewportW * 0.35));
+            let y = note.posY || 150;
+            return {
+                x: Math.max(10, Math.min(maxLeft, x)),
+                y: Math.max(50, y)
+            };
+        }
+
+        let repositionRafId = null;
+        function scheduleRepositionNotes() {
+            if (repositionRafId) cancelAnimationFrame(repositionRafId);
+            repositionRafId = requestAnimationFrame(() => {
+                repositionRafId = null;
+                repositionAllNotes();
+            });
+        }
+
+        function repositionAllNotes() {
+            if (typeof isDragActive !== 'undefined' && isDragActive) return;
+            const data = loadNotes();
+            let migrated = false;
+            Object.values(data).forEach(note => {
+                const hadAnchor = !!note.anchorMode;
+                const el = document.getElementById(note.isOpen ? ('postit-entity-' + note.id) : ('postit-tab-' + note.id));
+                const measuredW = el ? el.offsetWidth : undefined;
+                const pos = resolveNotePosition(note, !!note.isOpen, measuredW);
+                if (!hadAnchor && note.anchorMode) migrated = true;
+                if (el) {
+                    el.style.left = pos.x + 'px';
+                    el.style.top = pos.y + 'px';
+                    el.style.right = 'auto';
+                }
+            });
+            if (migrated) {
+                try { localStorage.setItem(BM_STORAGE_KEY, JSON.stringify(data)); } catch (e) {}
+            }
         }
 
         function createFloatingNote() {
@@ -6275,7 +6501,7 @@
 
             let targetX = 30;
             if (contentRect) {
-                targetX = Math.round(window.scrollX + contentRect.left + Math.min(220, contentRect.width * 0.35));
+                targetX = Math.round(window.scrollX + contentRect.left + Math.min(220, contentRect.width * 0.25));
                 if (targetX + 245 > window.innerWidth - 20) {
                     targetX = Math.max(15, window.innerWidth - 260);
                 }
@@ -6283,12 +6509,12 @@
                 targetX = Math.max(15, Math.round(window.innerWidth / 2 - 120));
             }
 
-            const nearest = findNearestTextTarget(targetX + 40, targetY + 20);
+            const nearest = findNearestTextTarget(targetX + 18, targetY + 14);
             const targetId = nearest ? nearest.id : null;
-            createNoteAtCoords(targetId, targetX, targetY, nearest ? '' : 'General Note');
+            createNoteAtCoords(targetId, targetX, targetY, nearest ? '' : 'General Note', '', null, true);
         }
 
-        function createNoteAtCoords(targetId, posX, posY, titleOverride, initialSnippet) {
+        function createNoteAtCoords(targetId, posX, posY, titleOverride, initialSnippet, explicitPadaEl, pointAnchored) {
             hideHoverPreview();
             const data = loadNotes();
             const noteId = 'note_' + Date.now();
@@ -6315,7 +6541,7 @@
                 targetTitle = 'Post-It Note';
             }
 
-            data[noteId] = {
+            const newNote = {
                 id: noteId,
                 targetId: targetId || '',
                 targetTitle: targetTitle,
@@ -6327,6 +6553,8 @@
                 isOpen: true,
                 updatedAt: Date.now()
             };
+            captureNoteAnchor(newNote, posX, posY, explicitPadaEl, !!pointAnchored);
+            data[noteId] = newNote;
 
             saveNotes(data);
 
@@ -6339,7 +6567,7 @@
             }, 100);
         }
 
-        function createNoteAtTarget(targetId, initialSnippet, event) {
+        function createNoteAtTarget(targetId, initialSnippet, event, explicitPadaEl) {
             hideHoverPreview();
             if (event) {
                 event.stopPropagation();
@@ -6355,24 +6583,28 @@
 
             let defaultTop = window.scrollY + 150;
             let defaultLeft = 20;
+            let pointAnchored = false;
 
             const targetEl = targetId ? document.getElementById(targetId) : null;
-            if (targetEl) {
+            if (explicitPadaEl && targetEl && targetEl.contains(explicitPadaEl)) {
+                const pRect = (explicitPadaEl.getClientRects && explicitPadaEl.getClientRects()[0]) || explicitPadaEl.getBoundingClientRect();
+                defaultTop = Math.round(window.scrollY + pRect.top - 4);
+                defaultLeft = Math.round(window.scrollX + pRect.left);
+                pointAnchored = true;
+            } else if (targetEl) {
                 const targetRect = targetEl.getBoundingClientRect();
-                const contentEl = document.querySelector('.main-content');
-                const contentRect = contentEl ? contentEl.getBoundingClientRect() : targetRect;
-
                 defaultTop = Math.round(window.scrollY + targetRect.top);
-                defaultLeft = Math.round(window.scrollX + contentRect.left + Math.min(220, contentRect.width * 0.35));
+                defaultLeft = Math.round(window.scrollX + targetRect.left + Math.min(220, targetRect.width * 0.25));
                 if (defaultLeft + 245 > window.innerWidth - 20) {
                     defaultLeft = Math.max(15, window.innerWidth - 260);
                 }
             } else if (event && event.pageX && event.pageY) {
                 defaultLeft = Math.max(15, Math.min(window.innerWidth - 260, Math.round(event.pageX - 100)));
                 defaultTop = Math.max(50, Math.round(event.pageY - 20));
+                pointAnchored = true;
             }
 
-            createNoteAtCoords(targetId, defaultLeft, defaultTop, '', initialSnippet);
+            createNoteAtCoords(targetId, defaultLeft, defaultTop, '', initialSnippet, explicitPadaEl || null, pointAnchored);
         }
 
         function toggleAnuvakaBookmark(secId, event) {
@@ -6417,19 +6649,9 @@
             const note = data[noteId];
             if (note) {
                 note.isOpen = true;
-                const target = note.targetId ? document.getElementById(note.targetId) : null;
-                if (target) {
-                    const rect = target.getBoundingClientRect();
-                    const contentEl = document.querySelector('.main-content');
-                    const cRect = contentEl ? contentEl.getBoundingClientRect() : rect;
-                    const pageTop = window.scrollY + rect.top;
-                    if (!note.posY || Math.abs(note.posY - pageTop) > 600) {
-                        note.posY = Math.round(pageTop);
-                    }
-                    if (!note.posX) {
-                        note.posX = Math.round(window.scrollX + cRect.left + Math.min(220, cRect.width * 0.35));
-                    }
-                }
+                const pos = resolveNotePosition(note, true);
+                note.posX = pos.x;
+                note.posY = pos.y;
                 saveNotes(data);
                 setTimeout(() => {
                     const noteEl = document.getElementById('postit-entity-' + noteId);
@@ -6445,6 +6667,16 @@
             hideHoverPreview();
             const data = loadNotes();
             if (data[noteId]) {
+                if (noteDebounce[noteId]) {
+                    clearTimeout(noteDebounce[noteId]);
+                    delete noteDebounce[noteId];
+                    const noteEl = document.getElementById('postit-entity-' + noteId);
+                    const ta = noteEl ? noteEl.querySelector('.postit-textarea') : null;
+                    if (ta) {
+                        data[noteId].text = ta.value;
+                        data[noteId].updatedAt = Date.now();
+                    }
+                }
                 data[noteId].isOpen = false;
                 saveNotes(data);
             }
@@ -6539,18 +6771,18 @@
 
             note.isOpen = true;
             const target = note.targetId ? document.getElementById(note.targetId) : null;
+            let scrollTarget = target;
+            if (target && typeof note.padaIndex === 'number' && note.padaIndex >= 0 && target.classList.contains('verse-p')) {
+                const padas = target.querySelectorAll('.chant-pada');
+                if (padas[note.padaIndex]) scrollTarget = padas[note.padaIndex];
+            }
+
             if (target) {
-                const rect = target.getBoundingClientRect();
-                const contentEl = document.querySelector('.main-content');
-                const cRect = contentEl ? contentEl.getBoundingClientRect() : rect;
-                const pageTop = window.scrollY + rect.top;
-                note.posY = Math.round(pageTop);
-                note.posX = Math.round(window.scrollX + cRect.left + Math.min(220, cRect.width * 0.35));
-                if (note.posX + 245 > window.innerWidth - 20) {
-                    note.posX = Math.max(15, window.innerWidth - 260);
-                }
+                const pos = resolveNotePosition(note, true);
+                note.posX = pos.x;
+                note.posY = pos.y;
                 saveNotes(data);
-                target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                (scrollTarget || target).scrollIntoView({ behavior: 'smooth', block: 'center' });
                 target.classList.add('anuvaka-highlight');
                 setTimeout(() => { target.classList.remove('anuvaka-highlight'); }, 2000);
             } else {
@@ -6639,11 +6871,9 @@
                     if (data[activeDragNote]) {
                         const newX = parseInt(noteEl.style.left, 10);
                         const newY = parseInt(noteEl.style.top, 10);
-                        data[activeDragNote].posX = newX;
-                        data[activeDragNote].posY = newY;
 
-                        // Auto-detect nearest verse or section under drop location
-                        const nearest = findNearestTextTarget(newX + 40, newY + 20);
+                        // Auto-detect nearest verse/pada or section under the thumbtack corner
+                        const nearest = findNearestTextTarget(newX + 18, newY + 14);
                         if (nearest && nearest.id) {
                             data[activeDragNote].targetId = nearest.id;
                             const chEl = nearest.closest('.chapter-container');
@@ -6658,6 +6888,7 @@
                                 data[activeDragNote].targetSnippet = tText.substring(0, 50) + (tText.length > 50 ? '...' : '');
                             }
                         }
+                        captureNoteAnchor(data[activeDragNote], newX, newY, null, true);
                         saveNotes(data);
                     }
                 }
@@ -6674,9 +6905,10 @@
             if (e.target.closest('.postit-entity') || e.target.closest('button') || e.target.closest('a') || e.target.closest('.bookmarks-drawer') || e.target.closest('.toc-sidebar') || e.target.closest('.header') || e.target.closest('.modal-overlay')) return;
             const targetP = e.target.closest('.verse-p, .anuvaka-block');
             const targetId = targetP ? targetP.id : null;
-            const posX = Math.max(15, e.pageX - 30);
-            const posY = Math.max(60, e.pageY - 20);
-            createNoteAtCoords(targetId, posX, posY);
+            const padaEl = targetP && targetP.classList.contains('verse-p') ? e.target.closest('.chant-pada') : null;
+            const posX = Math.max(15, e.pageX - 18);
+            const posY = Math.max(60, e.pageY - 14);
+            createNoteAtCoords(targetId, posX, posY, '', '', padaEl, true);
         });
 
         // --- Hover Card Preview for Notes ---
@@ -6808,10 +7040,12 @@
                     ev.preventDefault();
                     ev.stopPropagation();
                     const node = range.commonAncestorContainer;
+                    const startEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
                     const parentP = node.nodeType === 1 ? node.closest('.verse-p, .anuvaka-block') : (node.parentElement ? node.parentElement.closest('.verse-p, .anuvaka-block') : null);
+                    const startPada = (startEl && parentP && parentP.classList.contains('verse-p')) ? startEl.closest('.chant-pada') : null;
                     const targetId = parentP ? parentP.id : null;
                     selectionNoteBtn.style.display = 'none';
-                    createNoteAtTarget(targetId, text);
+                    createNoteAtTarget(targetId, text, null, startPada);
                     sel.removeAllRanges();
                 };
             } else {
@@ -6853,11 +7087,15 @@
             }
 
             let overlayHtml = '';
+            let migrated = false;
             notesList.forEach(note => {
+                const hadAnchor = !!note.anchorMode;
+                const pos = resolveNotePosition(note, !!note.isOpen);
+                if (!hadAnchor && note.anchorMode) migrated = true;
                 const color = note.color || 'yellow';
                 const previewText = note.text ? note.text : '(Empty note)';
-                const leftStyle = note.posX ? `left: ${note.posX}px;` : 'right: 25px;';
-                const topStyle = note.posY ? `top: ${note.posY}px;` : 'top: 150px;';
+                const leftStyle = `left: ${pos.x}px;`;
+                const topStyle = `top: ${pos.y}px;`;
 
                 if (note.isOpen) {
                     overlayHtml += `
@@ -6897,6 +7135,20 @@
                 }
             });
             overlay.innerHTML = overlayHtml;
+            if (migrated) {
+                try { localStorage.setItem(BM_STORAGE_KEY, JSON.stringify(data)); } catch (e) {}
+            }
+            // Re-clamp tabs using actual rendered tab widths so they never clip at viewport edges
+            notesList.forEach(note => {
+                if (!note.isOpen) {
+                    const tabEl = document.getElementById('postit-tab-' + note.id);
+                    if (tabEl) {
+                        const pos = resolveNotePosition(note, false, tabEl.offsetWidth);
+                        tabEl.style.left = pos.x + 'px';
+                        tabEl.style.top = pos.y + 'px';
+                    }
+                }
+            });
 
             document.querySelectorAll('.verse-pin-badge').forEach(el => el.remove());
 
@@ -7143,10 +7395,24 @@
                 if (viewportMeta) {
                     viewportMeta.setAttribute('content', 'width=device-width, initial-scale=1.0, viewport-fit=cover');
                 }
+                scheduleRepositionNotes();
             }
 
             // Trap window resize
             window.addEventListener('resize', onOrientationOrResize);
+            if (window.visualViewport) {
+                window.visualViewport.addEventListener('resize', scheduleRepositionNotes);
+            }
+            if (typeof ResizeObserver !== 'undefined') {
+                const mainContentNode = document.querySelector('.main-content');
+                if (mainContentNode) {
+                    new ResizeObserver(scheduleRepositionNotes).observe(mainContentNode);
+                }
+            }
+            window.addEventListener('load', scheduleRepositionNotes);
+            if (document.fonts && document.fonts.ready) {
+                document.fonts.ready.then(scheduleRepositionNotes);
+            }
 
             // Trap mobile device orientation change (both legacy and modern APIs)
             window.addEventListener('orientationchange', function() {
